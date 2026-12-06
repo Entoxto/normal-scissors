@@ -8,21 +8,36 @@ namespace NormalScissors
 {
     internal static class Palette
     {
-        public static readonly bool Dark = Equals(Registry.GetValue(
-            @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
-            "AppsUseLightTheme", 1), 0);
-        public static readonly Color Chrome = Dark ? Color.FromArgb(29, 33, 39) : Color.FromArgb(249, 251, 250);
-        public static readonly Color Ink = Dark ? Color.FromArgb(241, 245, 248) : Color.FromArgb(31, 48, 47);
-        public static readonly Color Muted = Dark ? Color.FromArgb(174, 187, 195) : Color.FromArgb(83, 106, 103);
-        public static readonly Color Canvas = Dark ? Color.FromArgb(21, 25, 30) : Color.FromArgb(236, 242, 240);
-        public static readonly Color Accent = Dark ? Color.FromArgb(156, 233, 206) : Color.FromArgb(218, 243, 232);
-        public static readonly Color AccentHover = Dark ? Color.FromArgb(184, 245, 224) : Color.FromArgb(202, 235, 222);
-        public static readonly Color AccentPressed = Dark ? Color.FromArgb(122, 215, 187) : Color.FromArgb(183, 224, 209);
-        public static readonly Color Line = Dark ? Color.FromArgb(61, 71, 79) : Color.FromArgb(210, 225, 221);
-        public static readonly Color AccentInk = Dark ? Color.FromArgb(14, 43, 35) : Color.FromArgb(22, 79, 64);
-        public static readonly Color Hover = Dark ? Color.FromArgb(43, 51, 60) : Color.FromArgb(234, 241, 238);
-        public static readonly Color Pressed = Dark ? Color.FromArgb(53, 63, 72) : Color.FromArgb(223, 235, 230);
-        public static readonly Color ScrollThumb = Dark ? Color.FromArgb(108, 126, 137) : Color.FromArgb(137, 163, 156);
+        public static bool Dark { get; set; }
+        public static Color Chrome { get { return Dark ? Color.FromArgb(29, 33, 39) : Color.FromArgb(249, 251, 250); } }
+        public static Color Ink { get { return Dark ? Color.FromArgb(241, 245, 248) : Color.FromArgb(31, 48, 47); } }
+        public static Color Muted { get { return Dark ? Color.FromArgb(174, 187, 195) : Color.FromArgb(83, 106, 103); } }
+        public static Color Canvas { get { return Dark ? Color.FromArgb(21, 25, 30) : Color.FromArgb(236, 242, 240); } }
+        public static Color Accent { get { return Dark ? Color.FromArgb(156, 233, 206) : Color.FromArgb(218, 243, 232); } }
+        public static Color AccentHover { get { return Dark ? Color.FromArgb(184, 245, 224) : Color.FromArgb(202, 235, 222); } }
+        public static Color AccentPressed { get { return Dark ? Color.FromArgb(122, 215, 187) : Color.FromArgb(183, 224, 209); } }
+        public static Color Line { get { return Dark ? Color.FromArgb(61, 71, 79) : Color.FromArgb(210, 225, 221); } }
+        public static Color AccentInk { get { return Dark ? Color.FromArgb(14, 43, 35) : Color.FromArgb(22, 79, 64); } }
+        public static Color Hover { get { return Dark ? Color.FromArgb(43, 51, 60) : Color.FromArgb(234, 241, 238); } }
+        public static Color Pressed { get { return Dark ? Color.FromArgb(53, 63, 72) : Color.FromArgb(223, 235, 230); } }
+        public static Color ScrollThumb { get { return Dark ? Color.FromArgb(108, 126, 137) : Color.FromArgb(137, 163, 156); } }
+
+        static Palette()
+        {
+            Dark = Equals(Registry.GetValue(
+                @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                "AppsUseLightTheme", 1), 0);
+        }
+
+        public static void RefreshToolbarButtons(Control parent)
+        {
+            foreach (Control child in parent.Controls)
+            {
+                var button = child as ToolbarButton;
+                if (button != null) button.ApplyTheme();
+                else RefreshToolbarButtons(child);
+            }
+        }
 
         public static GraphicsPath Rounded(RectangleF bounds, float radius, bool left = true, bool right = true)
         {
@@ -43,11 +58,55 @@ namespace NormalScissors
         }
     }
 
-    internal enum ToolbarGlyph { New, Copy, Save, More }
+    internal enum ToolbarGlyph { New, Copy, Save, More, Pen, Undo, Settings, Tray }
+
+    internal sealed class AppMenuColors : ProfessionalColorTable
+    {
+        public override Color ToolStripDropDownBackground { get { return Palette.Chrome; } }
+        public override Color ImageMarginGradientBegin { get { return Palette.Chrome; } }
+        public override Color ImageMarginGradientMiddle { get { return Palette.Chrome; } }
+        public override Color ImageMarginGradientEnd { get { return Palette.Chrome; } }
+        public override Color MenuItemSelected { get { return Palette.Hover; } }
+        public override Color MenuItemBorder { get { return Palette.Line; } }
+        public override Color MenuBorder { get { return Palette.Line; } }
+        public override Color SeparatorDark { get { return Palette.Line; } }
+        public override Color SeparatorLight { get { return Palette.Line; } }
+    }
+
+    internal sealed class PenSwatch : RadioButton
+    {
+        private readonly Color color;
+
+        public PenSwatch(Color color)
+        {
+            this.color = color;
+            Appearance = Appearance.Button;
+            FlatStyle = FlatStyle.Flat;
+            Size = new Size(32, 30);
+            Margin = new Padding(4, 0, 0, 0);
+            Cursor = Cursors.Hand;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.Clear(Parent.BackColor);
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            var bounds = new RectangleF(1f, 1f, Width - 2f, Height - 2f);
+            using (var shape = Palette.Rounded(bounds, 9f))
+            using (var background = new SolidBrush(Checked ? Palette.Accent : Palette.Hover))
+            using (var dot = new SolidBrush(color))
+            using (var outline = new Pen(Checked ? Palette.AccentInk : Palette.Muted))
+            {
+                e.Graphics.FillPath(background, shape);
+                if (Checked || (Focused && ShowFocusCues)) e.Graphics.DrawPath(outline, shape);
+                e.Graphics.FillEllipse(dot, (Width - 14f) / 2f, (Height - 14f) / 2f, 14f, 14f);
+            }
+        }
+    }
 
     internal sealed class ToolbarButton : Button
     {
-        private readonly Image glyph;
+        private Image glyph;
         private readonly bool primary;
         private readonly ToolbarGlyph symbol;
         private readonly string caption;
@@ -55,6 +114,7 @@ namespace NormalScissors
         private bool pressed;
         internal bool RoundLeft = true;
         internal bool RoundRight = true;
+        internal bool Active { get; set; }
 
         public ToolbarButton(string caption, ToolbarGlyph symbol, bool primary)
         {
@@ -69,11 +129,20 @@ namespace NormalScissors
             Margin = new Padding(0, 0, 8, 0);
             Padding = new Padding(9, 0, 9, 0);
             MinimumSize = new Size(0, 38);
-            BackColor = Palette.Chrome;
-            ForeColor = primary ? Palette.AccentInk : Palette.Ink;
-            Image = glyph = DrawGlyph(symbol, ForeColor);
+            ApplyTheme();
             TextImageRelation = TextImageRelation.ImageBeforeText;
             ImageAlign = ContentAlignment.MiddleCenter;
+        }
+
+        internal void ApplyTheme()
+        {
+            Color color = primary ? Palette.AccentInk : Palette.Ink;
+            BackColor = Palette.Chrome;
+            if (glyph != null && ForeColor == color) return;
+            ForeColor = color;
+            Image previous = glyph;
+            Image = glyph = DrawGlyph(symbol, color);
+            if (previous != null) previous.Dispose();
         }
 
         internal int ExpandedWidth
@@ -87,7 +156,7 @@ namespace NormalScissors
             if (Text == label) return;
             AutoSize = !compact;
             Text = label;
-            if (compact) Width = Math.Max(42, Padding.Horizontal + glyph.Width + 6);
+            if (compact) Width = 38;
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -100,7 +169,7 @@ namespace NormalScissors
             using (var shape = Palette.Rounded(bounds, 10, RoundLeft, RoundRight))
             using (var brush = new SolidBrush(primary && Enabled
                 ? (pressed && hot ? Palette.AccentPressed : hot ? Palette.AccentHover : Palette.Accent)
-                : (pressed && hot ? Palette.Pressed : hot && Enabled ? Palette.Hover : Palette.Chrome)))
+                : (pressed && hot ? Palette.Pressed : Active || (hot && Enabled) ? Palette.Hover : Palette.Chrome)))
             {
                 e.Graphics.FillPath(brush, shape);
                 if (Focused && ShowFocusCues)
@@ -162,6 +231,31 @@ namespace NormalScissors
                         break;
                     case ToolbarGlyph.More:
                         graphics.DrawLines(pen, new[] { new Point(5, 6), new Point(9, 10), new Point(13, 6) });
+                        break;
+                    case ToolbarGlyph.Pen:
+                        graphics.DrawPolygon(pen, new[] { new Point(3, 13), new Point(4, 9), new Point(12, 1),
+                            new Point(15, 4), new Point(7, 12) });
+                        graphics.DrawLine(pen, 10, 3, 13, 6);
+                        break;
+                    case ToolbarGlyph.Undo:
+                        graphics.DrawLines(pen, new[] { new Point(7, 3), new Point(2, 7), new Point(7, 11) });
+                        graphics.DrawBezier(pen, new Point(2, 7), new Point(9, 7), new Point(15, 5), new Point(15, 13));
+                        break;
+                    case ToolbarGlyph.Settings:
+                        var teeth = new PointF[32];
+                        for (int i = 0; i < teeth.Length; i++)
+                        {
+                            double angle = (i - 0.5) * Math.PI / 16;
+                            float radius = i % 4 == 0 || i % 4 == 3 ? 5.2f : 6.7f;
+                            teeth[i] = new PointF(9 + radius * (float)Math.Cos(angle), 8 + radius * (float)Math.Sin(angle));
+                        }
+                        graphics.DrawPolygon(pen, teeth);
+                        graphics.DrawEllipse(pen, 6.7f, 5.7f, 4.6f, 4.6f);
+                        break;
+                    case ToolbarGlyph.Tray:
+                        graphics.DrawLines(pen, new[] { new Point(2, 9), new Point(2, 13), new Point(15, 13), new Point(15, 9) });
+                        graphics.DrawLine(pen, 8.5f, 2, 8.5f, 9);
+                        graphics.DrawLines(pen, new[] { new PointF(5.5f, 6), new PointF(8.5f, 9), new PointF(11.5f, 6) });
                         break;
                 }
             }
