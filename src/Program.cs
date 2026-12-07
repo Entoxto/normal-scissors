@@ -8,7 +8,7 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("Нормальные ножницы")]
 [assembly: System.Reflection.AssemblyProduct("Нормальные ножницы")]
-[assembly: System.Reflection.AssemblyVersion("2.4.4.0")]
+[assembly: System.Reflection.AssemblyVersion("2.4.5.0")]
 
 namespace NormalScissors
 {
