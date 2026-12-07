@@ -418,7 +418,7 @@ namespace NormalScissors
 
         private static string SuggestedName()
         {
-            return "Снимок " + DateTime.Now.ToString("yyyy-MM-dd HH-mm-ss");
+            return "Снимок " + DateTime.Now.ToString("yyyy-MM-dd HH-mm-ss-fff");
         }
 
         private void SaveToDownloads()

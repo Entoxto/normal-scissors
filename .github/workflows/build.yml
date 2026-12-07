@@ -1,0 +1,27 @@
+name: Build
+
+on:
+  push:
+    branches: [main, windows-capture]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        shell: pwsh
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Build.ps1
+
+      - name: Prepare artifact
+        shell: pwsh
+        run: Copy-Item -LiteralPath 'Нормальные ножницы.exe' -Destination 'Normal-Scissors.exe'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Normal-Scissors
+          path: Normal-Scissors.exe
