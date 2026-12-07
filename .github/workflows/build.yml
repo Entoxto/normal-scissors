@@ -25,3 +25,48 @@ jobs:
         with:
           name: Normal-Scissors
           path: Normal-Scissors.exe
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Verify the tag points to a commit on main
+        id: verify
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          git fetch origin ("refs/tags/{0}:refs/tags/{0}" -f $tag) --force
+          $sha = git rev-list -n 1 ("refs/tags/{0}" -f $tag)
+          git merge-base --is-ancestor $sha origin/main
+          if ($LASTEXITCODE -ne 0) {
+            "on_main=false" >> $env:GITHUB_OUTPUT
+            Write-Host "Тег $tag не указывает на коммит из main — публикация пропущена."
+          } else {
+            "on_main=true" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Download the built artifact
+        if: steps.verify.outputs.on_main == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: Normal-Scissors
+
+      - name: Publish the release
+        if: steps.verify.outputs.on_main == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME Normal-Scissors.exe `
+            --title $env:GITHUB_REF_NAME `
+            --generate-notes `
+            --verify-tag
