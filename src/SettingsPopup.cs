@@ -174,7 +174,7 @@ namespace NormalScissors
             e.Graphics.Clear(Parent.BackColor);
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             var track = new RectangleF(2f, (Height - 22f) / 2f, Width - 4f, 22f);
-            Color on = Palette.Dark ? Palette.Accent : Palette.AccentInk;
+            Color on = Palette.Highlight;
             using (var shape = Palette.Rounded(track, 11f))
             using (var fill = new SolidBrush(Checked ? on : Palette.Hover))
             using (var outline = new Pen(Focused && ShowFocusCues ? Palette.Muted : Palette.Line))

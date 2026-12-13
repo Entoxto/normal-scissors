@@ -9,17 +9,19 @@ namespace NormalScissors
     internal static class Palette
     {
         public static bool Dark { get; set; }
-        public static Color Chrome { get { return Dark ? Color.FromArgb(29, 33, 39) : Color.FromArgb(249, 251, 250); } }
+        public static Color Chrome { get { return Dark ? Color.FromArgb(32, 35, 41) : Color.FromArgb(252, 253, 253); } }
         public static Color Ink { get { return Dark ? Color.FromArgb(241, 245, 248) : Color.FromArgb(31, 48, 47); } }
         public static Color Muted { get { return Dark ? Color.FromArgb(174, 187, 195) : Color.FromArgb(83, 106, 103); } }
-        public static Color Canvas { get { return Dark ? Color.FromArgb(21, 25, 30) : Color.FromArgb(236, 242, 240); } }
-        public static Color Accent { get { return Dark ? Color.FromArgb(156, 233, 206) : Color.FromArgb(218, 243, 232); } }
-        public static Color AccentHover { get { return Dark ? Color.FromArgb(184, 245, 224) : Color.FromArgb(202, 235, 222); } }
-        public static Color AccentPressed { get { return Dark ? Color.FromArgb(122, 215, 187) : Color.FromArgb(183, 224, 209); } }
+        public static Color Canvas { get { return Dark ? Color.FromArgb(22, 24, 29) : Color.FromArgb(239, 242, 245); } }
+        public static Color Accent { get { return Dark ? Color.FromArgb(135, 231, 203) : Color.FromArgb(13, 118, 100); } }
+        public static Color AccentHover { get { return Dark ? Color.FromArgb(184, 245, 224) : Color.FromArgb(17, 132, 112); } }
+        public static Color AccentPressed { get { return Dark ? Color.FromArgb(122, 215, 187) : Color.FromArgb(10, 98, 83); } }
         public static Color Line { get { return Dark ? Color.FromArgb(61, 71, 79) : Color.FromArgb(210, 225, 221); } }
-        public static Color AccentInk { get { return Dark ? Color.FromArgb(14, 43, 35) : Color.FromArgb(22, 79, 64); } }
+        public static Color AccentInk { get { return Dark ? Color.FromArgb(14, 43, 35) : Color.White; } }
         public static Color Hover { get { return Dark ? Color.FromArgb(43, 51, 60) : Color.FromArgb(234, 241, 238); } }
         public static Color Pressed { get { return Dark ? Color.FromArgb(53, 63, 72) : Color.FromArgb(223, 235, 230); } }
+        public static Color Highlight { get { return Dark ? Accent : Color.FromArgb(9, 112, 94); } }
+        public static Color Selected { get { return Dark ? Color.FromArgb(42, 69, 67) : Color.FromArgb(218, 244, 235); } }
         public static Color ScrollThumb { get { return Dark ? Color.FromArgb(108, 126, 137) : Color.FromArgb(137, 163, 156); } }
 
         static Palette()
@@ -58,7 +60,11 @@ namespace NormalScissors
         }
     }
 
-    internal enum ToolbarGlyph { New, Copy, Save, More, Pen, Undo, Settings, Tray }
+    internal enum ToolbarGlyph
+    {
+        New = 0xE710, Copy = 0xE8C8, Save = 0xE896, More = 0xE70D, Pen = 0xE70F,
+        Undo = 0xE7A7, Settings = 0xE713, Tray = 0xE921, Crop = 0xE7A8, Check = 0xE73E, Cancel = 0xE711
+    }
 
     internal sealed class AppMenuColors : ProfessionalColorTable
     {
@@ -73,40 +79,84 @@ namespace NormalScissors
         public override Color SeparatorLight { get { return Palette.Line; } }
     }
 
+    internal sealed class ToolShelf : FlowLayoutPanel
+    {
+        public ToolShelf()
+        {
+            AutoSize = true;
+            AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            WrapContents = false;
+            Anchor = AnchorStyles.None;
+            Margin = new Padding(0, 10, 0, 0);
+            Padding = new Padding(7, 4, 7, 4);
+            DoubleBuffered = true;
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            e.Graphics.Clear(Palette.Canvas);
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var shape = Palette.Rounded(new RectangleF(.5f, .5f, Width - 1, Height - 1), 14))
+            using (var fill = new SolidBrush(Palette.Chrome))
+            using (var outline = new Pen(Palette.Line))
+            {
+                e.Graphics.FillPath(fill, shape);
+                e.Graphics.DrawPath(outline, shape);
+            }
+        }
+    }
+
     internal sealed class PenSwatch : RadioButton
     {
         private readonly Color color;
-
-        public PenSwatch(Color color)
+        private readonly int diameter;
+        public PenSwatch(Color color, int diameter)
         {
             this.color = color;
+            this.diameter = diameter;
             Appearance = Appearance.Button;
             FlatStyle = FlatStyle.Flat;
-            Size = new Size(32, 30);
-            Margin = new Padding(4, 0, 0, 0);
+            Size = new Size(29, 32);
+            Margin = Padding.Empty;
             Cursor = Cursors.Hand;
+            DoubleBuffered = true;
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            e.Graphics.Clear(Parent.BackColor);
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            var bounds = new RectangleF(1f, 1f, Width - 2f, Height - 2f);
-            using (var shape = Palette.Rounded(bounds, 9f))
-            using (var background = new SolidBrush(Checked ? Palette.Accent : Palette.Hover))
-            using (var dot = new SolidBrush(color))
-            using (var outline = new Pen(Checked ? Palette.AccentInk : Palette.Muted))
+            var g = e.Graphics;
+            g.Clear(Palette.Chrome);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            float size = diameter == 0 ? 17 : diameter;
+            var dot = new RectangleF((Width - size) / 2f, (Height - size) / 2f, size, size);
+            if (diameter > 0 && Checked)
+                using (var path = Palette.Rounded(new RectangleF(1, 2, Width - 2, Height - 4), 8))
+                using (var fill = new SolidBrush(Palette.Selected)) g.FillPath(fill, path);
+            using (var brush = new SolidBrush(diameter == 0 ? color : Checked ? Palette.Highlight : Palette.Ink))
+                g.FillEllipse(brush, dot);
+            if (diameter == 0)
             {
-                e.Graphics.FillPath(background, shape);
-                if (Checked || (Focused && ShowFocusCues)) e.Graphics.DrawPath(outline, shape);
-                e.Graphics.FillEllipse(dot, (Width - 14f) / 2f, (Height - 14f) / 2f, 14f, 14f);
+                using (var outline = new Pen(Color.FromArgb(50, Palette.Ink))) g.DrawEllipse(outline, dot);
+                if (Checked)
+                    using (var ring = new Pen(Palette.Ink, 1.6f))
+                        g.DrawEllipse(ring, RectangleF.Inflate(dot, 3.3f, 3.3f));
             }
+            if (Focused && ShowFocusCues)
+                ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(ClientRectangle, -1, -1), Palette.Ink, Palette.Chrome);
         }
     }
 
     internal sealed class ToolbarButton : Button
     {
-        private Image glyph;
+        private static readonly Font icons = CreateIcons();
+        private static Font CreateIcons()
+        {
+            Font font = new Font("Segoe Fluent Icons", 19, GraphicsUnit.Pixel);
+            if (font.Name == "Segoe Fluent Icons") return font;
+            font.Dispose();
+            return new Font("Segoe MDL2 Assets", 19, GraphicsUnit.Pixel);
+        }
+        internal bool Confirmed { get; set; }
         private readonly bool primary;
         private readonly ToolbarGlyph symbol;
         private readonly string caption;
@@ -127,27 +177,27 @@ namespace NormalScissors
             FlatStyle = FlatStyle.Flat;
             UseVisualStyleBackColor = false;
             Margin = new Padding(0, 0, 8, 0);
-            Padding = new Padding(9, 0, 9, 0);
+            Padding = new Padding(12, 0, 12, 0);
             MinimumSize = new Size(0, 38);
             ApplyTheme();
-            TextImageRelation = TextImageRelation.ImageBeforeText;
-            ImageAlign = ContentAlignment.MiddleCenter;
         }
 
         internal void ApplyTheme()
         {
             Color color = primary ? Palette.AccentInk : Palette.Ink;
             BackColor = Palette.Chrome;
-            if (glyph != null && ForeColor == color) return;
             ForeColor = color;
-            Image previous = glyph;
-            Image = glyph = DrawGlyph(symbol, color);
-            if (previous != null) previous.Dispose();
+            Invalidate();
+        }
+
+        public override Size GetPreferredSize(Size proposedSize)
+        {
+            return new Size(Text.Length == 0 ? 36 : ExpandedWidth, Math.Max(38, Font.Height + 12));
         }
 
         internal int ExpandedWidth
         {
-            get { return TextRenderer.MeasureText(caption, Font).Width + Padding.Horizontal + glyph.Width + 12; }
+            get { return TextRenderer.MeasureText(caption, Font, Size.Empty, TextFormatFlags.NoPadding).Width + 26 + Padding.Horizontal; }
         }
 
         internal void SetCompact(bool compact)
@@ -156,20 +206,20 @@ namespace NormalScissors
             if (Text == label) return;
             AutoSize = !compact;
             Text = label;
-            if (compact) Width = 38;
+            if (compact) Width = 36;
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            e.Graphics.Clear(Parent != null ? Parent.BackColor : Palette.Chrome);
+            e.Graphics.Clear(Palette.Chrome);
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             float leftEdge = RoundLeft ? 0.5f : 0f;
             float rightEdge = RoundRight ? Width - 0.5f : Width;
             var bounds = new RectangleF(leftEdge, 0.5f, rightEdge - leftEdge, Height - 1f);
-            using (var shape = Palette.Rounded(bounds, 10, RoundLeft, RoundRight))
+            using (var shape = Palette.Rounded(bounds, 9, RoundLeft, RoundRight))
             using (var brush = new SolidBrush(primary && Enabled
                 ? (pressed && hot ? Palette.AccentPressed : hot ? Palette.AccentHover : Palette.Accent)
-                : (pressed && hot ? Palette.Pressed : Active || (hot && Enabled) ? Palette.Hover : Palette.Chrome)))
+                : (pressed && hot ? Palette.Pressed : Active ? Palette.Selected : (hot && Enabled) ? Palette.Hover : Palette.Chrome)))
             {
                 e.Graphics.FillPath(brush, shape);
                 if (Focused && ShowFocusCues)
@@ -184,88 +234,22 @@ namespace NormalScissors
                 TextFormatFlags.VerticalCenter;
             int textWidth = Text.Length == 0 ? 0
                 : TextRenderer.MeasureText(e.Graphics, Text, Font, Size.Empty, flags).Width;
-            int glyphWidth = (int)Math.Round(glyph.Width * e.Graphics.DpiX / 96f);
-            int glyphHeight = (int)Math.Round(glyph.Height * e.Graphics.DpiY / 96f);
-            int gap = textWidth == 0 ? 0 : 5;
-            int left = (Width - (glyphWidth + gap + textWidth)) / 2;
-            var iconBounds = new Rectangle(left, (Height - glyphHeight) / 2, glyphWidth, glyphHeight);
-            e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            if (Enabled) e.Graphics.DrawImage(glyph, iconBounds);
-            else ControlPaint.DrawImageDisabled(e.Graphics, glyph, iconBounds.X, iconBounds.Y, Palette.Chrome);
-            var textBounds = new Rectangle(left + glyphWidth + gap, 0, textWidth + 2, Height);
-            TextRenderer.DrawText(e.Graphics, Text, Font, textBounds, Enabled ? ForeColor : Palette.Muted, flags);
+            int gap = textWidth == 0 ? 0 : 8;
+            int left = (Width - (18 + gap + textWidth)) / 2;
+            Color ink = !Enabled ? Palette.Muted : Active || (Confirmed && !primary) ? Palette.Highlight : ForeColor;
+            char icon = (char)(Confirmed ? ToolbarGlyph.Check : symbol);
+            TextRenderer.DrawText(e.Graphics, icon.ToString(), icons, new Rectangle(left - 2, 0, 22, Height),
+                ink, flags | TextFormatFlags.HorizontalCenter);
+            var textBounds = new Rectangle(left + 18 + gap, 0, textWidth + 2, Height);
+            TextRenderer.DrawText(e.Graphics, Text, Font, textBounds, ink, flags);
+            if (Active)
+                using (var mark = new Pen(Palette.Highlight, 2))
+                    e.Graphics.DrawLine(mark, Width / 2 - 7, Height - 2, Width / 2 + 7, Height - 2);
         }
 
         protected override void OnMouseEnter(System.EventArgs e) { hot = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(System.EventArgs e) { hot = false; pressed = false; Invalidate(); base.OnMouseLeave(e); }
         protected override void OnMouseDown(MouseEventArgs e) { pressed = true; Invalidate(); base.OnMouseDown(e); }
         protected override void OnMouseUp(MouseEventArgs e) { pressed = false; Invalidate(); base.OnMouseUp(e); }
-
-        private static Bitmap DrawGlyph(ToolbarGlyph symbol, Color color)
-        {
-            var image = new Bitmap(19, 16);
-            using (var graphics = Graphics.FromImage(image))
-            using (var pen = new Pen(color, 1.45f))
-            {
-                graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                pen.StartCap = pen.EndCap = LineCap.Round;
-                pen.LineJoin = LineJoin.Round;
-                switch (symbol)
-                {
-                    case ToolbarGlyph.New:
-                        graphics.DrawLines(pen, new[] { new Point(2, 6), new Point(2, 2), new Point(6, 2) });
-                        graphics.DrawLines(pen, new[] { new Point(11, 2), new Point(15, 2), new Point(15, 6) });
-                        graphics.DrawLines(pen, new[] { new Point(2, 10), new Point(2, 14), new Point(6, 14) });
-                        graphics.DrawLines(pen, new[] { new Point(11, 14), new Point(15, 14), new Point(15, 10) });
-                        graphics.DrawLine(pen, 6, 8, 11, 8);
-                        graphics.DrawLine(pen, 8.5f, 5.5f, 8.5f, 10.5f);
-                        break;
-                    case ToolbarGlyph.Copy:
-                        graphics.DrawLines(pen, new[] { new Point(3, 10), new Point(3, 2), new Point(11, 2) });
-                        graphics.DrawRectangle(pen, 6, 5, 9, 9);
-                        break;
-                    case ToolbarGlyph.Save:
-                        graphics.DrawLine(pen, 8.5f, 2, 8.5f, 10);
-                        graphics.DrawLines(pen, new[] { new PointF(5.5f, 7), new PointF(8.5f, 10), new PointF(11.5f, 7) });
-                        graphics.DrawLines(pen, new[] { new Point(2, 10), new Point(2, 14), new Point(15, 14), new Point(15, 10) });
-                        break;
-                    case ToolbarGlyph.More:
-                        graphics.DrawLines(pen, new[] { new Point(5, 6), new Point(9, 10), new Point(13, 6) });
-                        break;
-                    case ToolbarGlyph.Pen:
-                        graphics.DrawPolygon(pen, new[] { new Point(3, 13), new Point(4, 9), new Point(12, 1),
-                            new Point(15, 4), new Point(7, 12) });
-                        graphics.DrawLine(pen, 10, 3, 13, 6);
-                        break;
-                    case ToolbarGlyph.Undo:
-                        graphics.DrawLines(pen, new[] { new Point(7, 3), new Point(2, 7), new Point(7, 11) });
-                        graphics.DrawBezier(pen, new Point(2, 7), new Point(9, 7), new Point(15, 5), new Point(15, 13));
-                        break;
-                    case ToolbarGlyph.Settings:
-                        var teeth = new PointF[32];
-                        for (int i = 0; i < teeth.Length; i++)
-                        {
-                            double angle = (i - 0.5) * Math.PI / 16;
-                            float radius = i % 4 == 0 || i % 4 == 3 ? 5.2f : 6.7f;
-                            teeth[i] = new PointF(9 + radius * (float)Math.Cos(angle), 8 + radius * (float)Math.Sin(angle));
-                        }
-                        graphics.DrawPolygon(pen, teeth);
-                        graphics.DrawEllipse(pen, 6.7f, 5.7f, 4.6f, 4.6f);
-                        break;
-                    case ToolbarGlyph.Tray:
-                        graphics.DrawLines(pen, new[] { new Point(2, 9), new Point(2, 13), new Point(15, 13), new Point(15, 9) });
-                        graphics.DrawLine(pen, 8.5f, 2, 8.5f, 9);
-                        graphics.DrawLines(pen, new[] { new PointF(5.5f, 6), new PointF(8.5f, 9), new PointF(11.5f, 6) });
-                        break;
-                }
-            }
-            return image;
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing) glyph.Dispose();
-            base.Dispose(disposing);
-        }
     }
 }

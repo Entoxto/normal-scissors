@@ -196,13 +196,22 @@ namespace NormalScissors
             return true;
         }
 
+        private bool FixedRow(RowFingerprints current, int row)
+        {
+            for (int band = 0; band < Bands; band++)
+                if (hashes[band][row] != current.hashes[band][row]) return false;
+            return true;
+        }
+
         public int FindShift(RowFingerprints current, int direction, out int seam)
         {
             seam = 0;
             int bestShift = 0;
             int bestScore = 0;
+            int bestAnchors = 0;
             int maxShift = height - Math.Max(20, height / 10);
             var votes = new int[2 * maxShift + 1];
+            var anchors = new int[votes.Length];
 
             for (int band = 0; band < Bands; band++)
             {
@@ -221,6 +230,11 @@ namespace NormalScissors
                     }
                     if (positions.Count <= 12) positions.Add(row);
                 }
+                // A rare row (a name or a number) is better evidence than a repeated status column.
+                var seen = new HashSet<uint>();
+                var repeated = new HashSet<uint>();
+                for (int row = 1; row < height - 1; row++)
+                    if (!seen.Add(after[row])) repeated.Add(after[row]);
                 for (int row = 1; row < height - 1; row++)
                 {
                     uint key = after[row];
@@ -230,21 +244,29 @@ namespace NormalScissors
                     foreach (int previousRow in positions)
                     {
                         int shift = previousRow - row;
-                        if (shift != 0 && Math.Abs(shift) <= maxShift) votes[shift + maxShift]++;
+                        if (shift == 0 || Math.Abs(shift) > maxShift) continue;
+                        votes[shift + maxShift]++;
+                        if (positions.Count == 1 && !repeated.Contains(key)) anchors[shift + maxShift]++;
                     }
                 }
             }
 
             var candidates = Enumerable.Range(-maxShift, votes.Length)
                 .Where(shift => votes[shift + maxShift] >= 3)
-                .OrderByDescending(shift => votes[shift + maxShift] * (Math.Sign(shift) == direction ? 5 : 4))
+                .OrderByDescending(shift => anchors[shift + maxShift] >= 3 ? anchors[shift + maxShift] : 0)
+                .ThenByDescending(shift => votes[shift + maxShift] * (Math.Sign(shift) == direction ? 5 : 4))
                 .Take(12);
 
+            // A sticky header or footer must not count against the moving overlap.
+            int first = 0, last = height;
+            while (first < height / 3 && FixedRow(current, first)) first++;
+            while (last > height * 2 / 3 && FixedRow(current, last - 1)) last--;
             foreach (int shift in candidates)
             {
-                int start = Math.Max(0, -shift);
-                int end = Math.Min(height, height - shift);
+                int start = first + Math.Max(0, -shift);
+                int end = last - Math.Max(0, shift);
                 int overlap = end - start;
+                if (overlap < 20) continue;
                 int midpoint = start + overlap / 2;
                 int candidateSeam = -1;
                 int improvement = 0;
@@ -271,7 +293,10 @@ namespace NormalScissors
                 }
                 if (candidateSeam < 0) continue;
                 int score = (improvement + votes[shift + maxShift]) * (Math.Sign(shift) == direction ? 5 : 4);
-                if (score <= bestScore) continue;
+                int evidence = anchors[shift + maxShift];
+                if (evidence < 3) evidence = 0;
+                if (evidence < bestAnchors || (evidence == bestAnchors && score <= bestScore)) continue;
+                bestAnchors = evidence;
                 bestScore = score;
                 bestShift = shift;
                 seam = candidateSeam;

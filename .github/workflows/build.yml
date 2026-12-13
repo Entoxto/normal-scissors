@@ -23,6 +23,10 @@ jobs:
         shell: pwsh
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Build.ps1
 
+      - name: Test stitching and editing
+        shell: pwsh
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test.ps1
+
       - name: Prepare artifact
         id: package
         shell: pwsh

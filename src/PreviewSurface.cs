@@ -7,9 +7,9 @@ using System.Windows.Forms;
 
 namespace NormalScissors
 {
-    internal sealed class PreviewSurface : Control
+    internal sealed partial class PreviewSurface : Control
     {
-        private const int Inset = 30;
+        private const int Inset = 22;
         private Bitmap snapshot;
         private int offset;
         private int thumbGrab = -1;
@@ -18,8 +18,11 @@ namespace NormalScissors
         private bool penEnabled;
 
         public Color PenColor { get; set; }
-        public bool HasInk { get { return strokes.Count != 0; } }
-        public event EventHandler InkChanged;
+        public int PenWidth { get; set; }
+        public bool HasEdits { get { return strokes.Count != 0 || crops.Count != 0; } }
+        public Size OutputSize { get { return (Cropping ? draft : source).Size; } }
+        public int ScalePercent { get { return source.Width == 0 ? 100 : Math.Max(1, (int)Math.Round(100.0 * ImageBounds.Width / source.Width)); } }
+        public event EventHandler EditsChanged;
 
         public PreviewSurface()
         {
@@ -29,16 +32,21 @@ namespace NormalScissors
             TabStop = true;
             AccessibleName = "Предпросмотр снимка";
             PenColor = Color.Crimson;
+            PenWidth = 4;
+            scrollTimer.Tick += delegate { AutoScrollCrop(); };
         }
 
         public void ShowImage(Bitmap image)
         {
             snapshot = image;
+            EndCrop(false);
+            crops.Clear();
+            source = new Rectangle(Point.Empty, image.Size);
             strokes.Clear();
             activeStroke = null;
             Capture = false;
             offset = 0;
-            OnInkChanged();
+            OnEditsChanged();
             Invalidate();
         }
 
@@ -48,23 +56,33 @@ namespace NormalScissors
             Cursor = enabled ? Cursors.Cross : Cursors.Default;
         }
 
-        public void UndoInk()
+        public void Undo()
         {
-            if (!HasInk) return;
+            if (Cropping) { EndCrop(false); return; }
+            if (!HasEdits) return;
             activeStroke = null;
             Capture = false;
-            strokes.RemoveAt(strokes.Count - 1);
-            OnInkChanged();
+            if (crops.Count > 0 && crops.Peek().StrokeCount == strokes.Count)
+            {
+                var old = crops.Pop();
+                source = old.Bounds;
+                offset = Math.Min(old.Offset, ScrollLimit);
+            }
+            else strokes.RemoveAt(strokes.Count - 1);
+            OnEditsChanged();
             Invalidate();
         }
 
-        public Bitmap RenderWithInk()
+        public Bitmap RenderOutput()
         {
-            var result = snapshot.Clone(new Rectangle(0, 0, snapshot.Width, snapshot.Height),
-                PixelFormat.Format32bppRgb);
+            var result = snapshot.Clone(source, PixelFormat.Format32bppRgb);
             try
             {
-                using (var graphics = Graphics.FromImage(result)) DrawInk(graphics);
+                using (var graphics = Graphics.FromImage(result))
+                {
+                    graphics.TranslateTransform(-source.Left, -source.Top);
+                    DrawInk(graphics);
+                }
                 return result;
             }
             catch
@@ -78,9 +96,9 @@ namespace NormalScissors
         {
             get
             {
-                if (snapshot == null) return Rectangle.Empty;
-                int width = Math.Max(1, Math.Min(snapshot.Width, ClientSize.Width - Inset * 2));
-                int height = Math.Max(1, (int)Math.Round((double)snapshot.Height * width / snapshot.Width));
+                if (snapshot == null || source.IsEmpty) return Rectangle.Empty;
+                int width = Math.Max(1, Math.Min(source.Width, ClientSize.Width - Inset * 2));
+                int height = Math.Max(1, (int)Math.Round((double)source.Height * width / source.Width));
                 int top = height + Inset * 2 <= Height ? (Height - height) / 2 : Inset - offset;
                 return new Rectangle((Width - width) / 2, top, width, height);
             }
@@ -111,24 +129,26 @@ namespace NormalScissors
                 e.Graphics.FillRectangle(shade, image.X - 2, image.Y + 3, image.Width + 4, image.Height + 4);
             using (var edge = new Pen(Palette.Line))
                 e.Graphics.DrawRectangle(edge, Rectangle.Inflate(image, 1, 1));
-            e.Graphics.InterpolationMode = image.Width == snapshot.Width
+            e.Graphics.InterpolationMode = image.Width == source.Width
                 ? InterpolationMode.NearestNeighbor : InterpolationMode.HighQualityBicubic;
-            e.Graphics.DrawImage(snapshot, image, new Rectangle(0, 0, snapshot.Width, snapshot.Height), GraphicsUnit.Pixel);
-            if (HasInk)
+            e.Graphics.DrawImage(snapshot, image, source, GraphicsUnit.Pixel);
+            if (strokes.Count != 0)
             {
                 GraphicsState state = e.Graphics.Save();
                 e.Graphics.SetClip(image, CombineMode.Intersect);
                 e.Graphics.TranslateTransform(image.Left, image.Top);
-                e.Graphics.ScaleTransform((float)image.Width / snapshot.Width, (float)image.Height / snapshot.Height);
+                e.Graphics.ScaleTransform((float)image.Width / source.Width, (float)image.Height / source.Height);
+                e.Graphics.TranslateTransform(-source.Left, -source.Top);
                 DrawInk(e.Graphics);
                 e.Graphics.Restore(state);
             }
 
+            if (Cropping) DrawCrop(e.Graphics);
             Rectangle thumb = Thumb;
             if (thumb.IsEmpty) return;
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             using (var shape = Palette.Rounded(thumb, Math.Min(3, thumb.Height / 2f)))
-            using (var fill = new SolidBrush(thumbGrab >= 0 ? Palette.AccentInk : Palette.ScrollThumb))
+            using (var fill = new SolidBrush(thumbGrab >= 0 ? Palette.Highlight : Palette.ScrollThumb))
                 e.Graphics.FillPath(fill, shape);
         }
 
@@ -141,6 +161,7 @@ namespace NormalScissors
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             ScrollTo(offset - e.Delta * 90 / 120);
+            if (Cropping && drag != HandlePart.None) TrackCrop(e.Location);
             base.OnMouseWheel(e);
         }
 
@@ -159,12 +180,13 @@ namespace NormalScissors
                 return;
             }
             Rectangle image = ImageBounds;
+            if (Cropping) { BeginDrag(e.Location); return; }
             if (!penEnabled || !image.Contains(e.Location)) return;
-            activeStroke = new InkStroke(PenColor, 4f * snapshot.Width / image.Width);
+            activeStroke = new InkStroke(PenColor, PenWidth * (float)source.Width / image.Width);
             activeStroke.Points.Add(ImagePoint(e.Location));
             strokes.Add(activeStroke);
             Capture = true;
-            OnInkChanged();
+            OnEditsChanged();
             Invalidate();
         }
 
@@ -172,12 +194,19 @@ namespace NormalScissors
         {
             base.OnMouseMove(e);
             if (thumbGrab >= 0) MoveThumb(e.Y);
+            else if (Cropping) TrackCrop(e.Location);
             if (activeStroke != null) AddInkPoint(e.Location);
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            if (Cropping && drag != HandlePart.None && e.Button == MouseButtons.Left)
+            {
+                TrackCrop(e.Location);
+                Capture = false;
+                return;
+            }
             if (e.Button != MouseButtons.Left || (thumbGrab < 0 && activeStroke == null)) return;
             if (activeStroke != null) AddInkPoint(e.Location);
             activeStroke = null;
@@ -190,6 +219,8 @@ namespace NormalScissors
         {
             base.OnMouseCaptureChanged(e);
             if (Capture) return;
+            drag = HandlePart.None;
+            scrollTimer.Stop();
             activeStroke = null;
             thumbGrab = -1;
             Invalidate();
@@ -228,10 +259,10 @@ namespace NormalScissors
         private PointF ImagePoint(Point point)
         {
             Rectangle image = ImageBounds;
-            float x = (float)(point.X - image.Left) * snapshot.Width / image.Width;
-            float y = (float)(point.Y - image.Top) * snapshot.Height / image.Height;
-            return new PointF(Math.Max(0, Math.Min(snapshot.Width - 1, x)),
-                Math.Max(0, Math.Min(snapshot.Height - 1, y)));
+            float x = (float)(point.X - image.Left) * source.Width / image.Width;
+            float y = (float)(point.Y - image.Top) * source.Height / image.Height;
+            return new PointF(source.Left + Math.Max(0, Math.Min(source.Width - 1, x)),
+                source.Top + Math.Max(0, Math.Min(source.Height - 1, y)));
         }
 
         private void AddInkPoint(Point point)
@@ -266,9 +297,9 @@ namespace NormalScissors
             }
         }
 
-        private void OnInkChanged()
+        private void OnEditsChanged()
         {
-            if (InkChanged != null) InkChanged(this, EventArgs.Empty);
+            if (EditsChanged != null) EditsChanged(this, EventArgs.Empty);
         }
 
         private sealed class InkStroke

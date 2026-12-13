@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
@@ -13,14 +12,17 @@ namespace NormalScissors
     internal sealed class CaptureSession : IDisposable
     {
         private const int WheelNotch = 120;
-        private const int ScrollInterval = 150;
+        private const int FastInterval = 45;
+        private const int SlowInterval = 150;
         private const int SettleTime = 420;
         private readonly ShadeOverlay shade = new ShadeOverlay();
         private readonly CaptureBadge badge = new CaptureBadge();
         private readonly Timer timer = new Timer { Interval = 18 };
         private readonly Size dragSize = SystemInformation.DragSize;
         private readonly Stopwatch clock = Stopwatch.StartNew();
-        private readonly Queue<int> wheel = new Queue<int>();
+        private int pendingWheel;
+        private bool frameMoved;
+        private Bitmap frameBuffer;
         private readonly Native.InputHook callback;
         private readonly Native.InputHook keyboardCallback;
         private readonly Action<Bitmap, string> completed;
@@ -117,6 +119,8 @@ namespace NormalScissors
                         {
                             dragging = false;
                             released = true;
+                            // Stop at the visible page. Preserve a very short gesture before the first tick.
+                            if (direction != 0) pendingWheel = 0;
                         }
                         else
                         {
@@ -151,7 +155,7 @@ namespace NormalScissors
             discardLeftUp = pressPending;
             discardRightUp = true;
             pressPending = dragging = released = false;
-            wheel.Clear();
+            pendingWheel = 0;
             scrollRegion = Rectangle.Empty;
             if (scrollImage != null)
             {
@@ -239,12 +243,9 @@ namespace NormalScissors
             }
             scrollRegion = area;
             hint = null;
-            while (delta != 0 && wheel.Count < 32)
-            {
-                int step = Math.Max(-WheelNotch, Math.Min(WheelNotch, delta));
-                wheel.Enqueue(step);
-                delta -= step;
-            }
+            // Combine high-resolution wheel events. A reversal supersedes unsent steps.
+            if (Math.Sign(delta) != Math.Sign(pendingWheel)) pendingWheel = 0;
+            pendingWheel = Math.Max(-8 * WheelNotch, Math.Min(8 * WheelNotch, pendingWheel + delta));
         }
 
         private void Tick(object sender, EventArgs e)
@@ -288,8 +289,7 @@ namespace NormalScissors
             if (scrollImage == null)
             {
                 Native.DwmFlush();
-                using (Bitmap initial = ReadBackground())
-                    scrollImage = new ScrollImage(initial, RelativeToMonitor(scrollRegion));
+                scrollImage = new ScrollImage(ReadBackground(), RelativeToMonitor(scrollRegion));
                 scrollPoint = new Point(scrollRegion.Left + scrollRegion.Width / 2, scrollRegion.Top + scrollRegion.Height / 2);
                 scrollWindow = Native.GetAncestor(Native.WindowFromPoint(scrollPoint), 2);
                 lastWheel = clock.ElapsedMilliseconds - SettleTime - 1;
@@ -305,8 +305,9 @@ namespace NormalScissors
             if (now >= nextSample && (now - lastWheel <= SettleTime || mismatchSince >= 0))
             {
                 nextSample = now + 30;
-                ScrollImage.SampleResult state;
-                using (Bitmap frame = ReadBackground()) state = scrollImage.Sample(frame, direction);
+                var state = scrollImage.Sample(ReadBackground(), direction);
+                if (state == ScrollImage.SampleResult.Added || state == ScrollImage.SampleResult.Shifted)
+                    frameMoved = true;
                 if (state == ScrollImage.SampleResult.Full)
                 {
                     StopScrolling("Достигнут предел размера снимка");
@@ -317,7 +318,7 @@ namespace NormalScissors
                     if (mismatchSince < 0) mismatchSince = now;
                     if (now - mismatchSince >= 260 && resultNote == null)
                     {
-                        wheel.Clear();
+                        pendingWheel = 0;
                         resultNote = "В снимок вошли участки до последнего совпадения";
                         hint = "Прокрутите обратно или отпустите кнопку";
                     }
@@ -334,25 +335,30 @@ namespace NormalScissors
             }
 
             bool canRetry = mismatchSince < 0 || resultNote != null;
-            if (wheel.Count > 0 && canRetry)
+            if (pendingWheel != 0 && canRetry)
             {
-                int nextDirection = -Math.Sign(wheel.Peek());
-                int delay = direction == 0 || nextDirection == direction ? ScrollInterval : SettleTime;
+                int step = Math.Max(-WheelNotch, Math.Min(WheelNotch, pendingWheel));
+                int nextDirection = -Math.Sign(step);
+                // Only accelerate after the previous step produced a matching frame.
+                int delay = frameMoved ? FastInterval : SlowInterval;
+                if (nextDirection != direction) delay = FastInterval;
                 if (now - lastWheel >= delay)
                 {
-                    if (!ScrollSelection(wheel.Dequeue()))
+                    if (!ScrollSelection(step))
                     {
                         StopScrolling("Windows не передала прокрутку этому окну");
                         return;
                     }
+                    pendingWheel = released ? 0 : pendingWheel - step;
+                    frameMoved = false;
                     direction = nextDirection;
-                    lastWheel = now;
+                    lastWheel = clock.ElapsedMilliseconds;
                     mismatchSince = -1;
                     hint = null;
                 }
             }
 
-            if (released && wheel.Count == 0 && now - lastWheel >= SettleTime &&
+            if (released && pendingWheel == 0 && now - lastWheel >= SettleTime &&
                 (mismatchSince < 0 || resultNote != null))
                 FinishScroll(resultNote);
         }
@@ -360,7 +366,7 @@ namespace NormalScissors
         private void StopScrolling(string reason)
         {
             scrollStopped = true;
-            wheel.Clear();
+            pendingWheel = 0;
             resultNote = reason;
             hint = reason + "  ·  Отпустите для снимка";
             if (released) FinishScroll(reason);
@@ -428,20 +434,32 @@ namespace NormalScissors
 
         private Bitmap ReadBackground()
         {
-            if (overlaysExcluded) return ReadScreen(monitor);
+            if (frameBuffer == null || frameBuffer.Size != monitor.Size)
+            {
+                if (frameBuffer != null) frameBuffer.Dispose();
+                frameBuffer = new Bitmap(monitor.Width, monitor.Height, PixelFormat.Format32bppRgb);
+            }
+            if (overlaysExcluded) return ReadMonitor();
 
             shade.Hide();
             badge.Hide();
             try
             {
                 Native.DwmFlush();
-                return ReadScreen(monitor);
+                return ReadMonitor();
             }
             finally
             {
                 shade.Show();
                 UpdateOverlay();
             }
+        }
+
+        private Bitmap ReadMonitor()
+        {
+            using (var graphics = Graphics.FromImage(frameBuffer))
+                Native.CopyScreen(graphics, monitor);
+            return frameBuffer;
         }
 
         private static Bitmap ReadScreen(Rectangle area)
@@ -477,6 +495,7 @@ namespace NormalScissors
         {
             Stop();
             timer.Dispose();
+            if (frameBuffer != null) frameBuffer.Dispose();
             if (scrollImage != null) scrollImage.Dispose();
             DisposeDiscardedImage();
             badge.Dispose();

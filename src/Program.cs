@@ -8,7 +8,7 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("Нормальные ножницы")]
 [assembly: System.Reflection.AssemblyProduct("Нормальные ножницы")]
-[assembly: System.Reflection.AssemblyVersion("2.4.5.0")]
+[assembly: System.Reflection.AssemblyVersion("2.5.0.0")]
 
 namespace NormalScissors
 {
@@ -60,7 +60,12 @@ namespace NormalScissors
         private readonly ToolbarButton quickSave;
         private readonly ToolbarButton pen;
         private readonly FlowLayoutPanel penPalette;
-        private readonly Label penColorLabel;
+        private readonly TableLayoutPanel shelfRow;
+        private readonly ToolbarButton crop;
+        private readonly ToolbarButton undo;
+        private readonly Label scale;
+        private readonly System.Windows.Forms.Timer feedback = new System.Windows.Forms.Timer { Interval = 1450 };
+        private string captureNote;
         private readonly Button saveOptions;
         private readonly PreviewSurface preview;
         private readonly Label welcome;
@@ -80,8 +85,8 @@ namespace NormalScissors
             Icon = appIcon ?? SystemIcons.Application;
             AutoScaleMode = AutoScaleMode.Dpi;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(850, 580);
-            MinimumSize = new Size(320, 210);
+            ClientSize = new Size(880, 600);
+            MinimumSize = new Size(320, 248);
             BackColor = Palette.Chrome;
             KeyPreview = true;
 
@@ -98,7 +103,7 @@ namespace NormalScissors
             var toolbar = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill, AutoSize = true, Margin = Padding.Empty, ColumnCount = 2,
-                Padding = new Padding(22, 11, 22, 16)
+                Padding = new Padding(16, 8, 16, 11)
             };
             toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -112,17 +117,23 @@ namespace NormalScissors
                 Margin = Padding.Empty, AccessibleName = "Перо", AccessibleRole = AccessibleRole.CheckButton
             };
             pen.Click += delegate { SetPenEnabled(!pen.Active); };
-            var undo = new ToolbarButton("", ToolbarGlyph.Undo, false)
+            crop = new ToolbarButton("Обрезать", ToolbarGlyph.Crop, false)
             {
-                AccessibleName = "Отменить последний штрих", AutoSize = false, Size = new Size(38, 38),
-                Padding = Padding.Empty, Margin = new Padding(4, 0, 0, 0), Visible = false
+                AccessibleName = "Обрезать", Margin = Padding.Empty, AccessibleRole = AccessibleRole.CheckButton
             };
-            undo.Click += delegate { preview.UndoInk(); preview.Focus(); };
+            crop.Click += delegate { ToggleCrop(); };
+            undo = new ToolbarButton("", ToolbarGlyph.Undo, false)
+            {
+                AccessibleName = "Отменить действие", AutoSize = false, Size = new Size(36, 38),
+                Padding = Padding.Empty, Margin = Padding.Empty, Visible = false
+            };
+            undo.Click += delegate { preview.Undo(); preview.Focus(); };
             var editActions = new FlowLayoutPanel
             {
                 AutoSize = true, WrapContents = false, Margin = Padding.Empty, Anchor = AnchorStyles.Left
             };
-            editActions.Controls.AddRange(new Control[] { newCapture, pen, undo });
+            var separator = new Panel { BackColor = Palette.Line, Size = new Size(1, 20), Margin = new Padding(3, 9, 10, 0) };
+            editActions.Controls.AddRange(new Control[] { newCapture, separator, crop, pen, undo });
             toolbar.Controls.Add(editActions, 0, 0);
             var actions = new FlowLayoutPanel
             {
@@ -137,7 +148,7 @@ namespace NormalScissors
             quickSave.Click += delegate { SaveToDownloads(); };
             saveOptions = new ToolbarButton("", ToolbarGlyph.More, true)
             {
-                AccessibleName = "Варианты сохранения", AutoSize = false, Size = new Size(38, 38),
+                AccessibleName = "Варианты сохранения", AutoSize = false, Size = new Size(34, 38),
                 Padding = Padding.Empty, Margin = Padding.Empty, RoundLeft = false
             };
             saveMenu.ShowImageMargin = false;
@@ -148,7 +159,7 @@ namespace NormalScissors
                 ToolStripDropDownDirection.BelowLeft); };
             var settings = new ToolbarButton("", ToolbarGlyph.Settings, false)
             {
-                AccessibleName = "Настройки", AutoSize = false, Size = new Size(38, 38),
+                AccessibleName = "Настройки", AutoSize = false, Size = new Size(36, 38),
                 Padding = Padding.Empty, Margin = new Padding(8, 0, 0, 0)
             };
             settingsPopup = new SettingsPopup(closeAfterExport);
@@ -163,44 +174,81 @@ namespace NormalScissors
             tooltips.SetToolTip(quickSave, "Сохранить PNG в «Загрузки» (Ctrl + S)");
             tooltips.SetToolTip(saveOptions, "Выбрать папку и имя файла (Ctrl + Shift + S)");
             tooltips.SetToolTip(pen, "Рисовать на снимке");
-            tooltips.SetToolTip(undo, "Отменить последний штрих");
+            tooltips.SetToolTip(crop, "Обрезать (Ctrl + Shift + X)");
+            tooltips.SetToolTip(undo, "Отменить действие (Ctrl + Z)");
             tooltips.SetToolTip(settings, "Настройки");
             ClientSizeChanged += delegate
             {
-                const int normalSide = 22;
+                const int normalSide = 16;
                 const int normalGap = 8;
                 // Reserve space for the undo button before the first stroke appears.
                 int normalWidth = 2 * normalSide + 3 * normalGap + saveOptions.Width + settings.Width +
-                    undo.Width + undo.Margin.Horizontal +
+                    undo.Width + crop.ExpandedWidth + separator.Width + separator.Margin.Horizontal +
                     newCapture.ExpandedWidth + pen.ExpandedWidth + copy.ExpandedWidth + quickSave.ExpandedWidth;
                 bool compact = ClientSize.Width < normalWidth;
-                int side = compact ? 7 : normalSide;
-                int gap = compact ? 4 : normalGap;
-                toolbar.Padding = new Padding(side, 11, side, 16);
+                int side = compact ? 4 : normalSide;
+                int gap = compact ? 2 : normalGap;
+                separator.Visible = !compact;
+                toolbar.Padding = new Padding(side, 8, side, 11);
                 newCapture.Margin = copy.Margin = new Padding(0, 0, gap, 0);
                 settings.Margin = new Padding(gap, 0, 0, 0);
                 newCapture.SetCompact(compact);
                 pen.SetCompact(compact);
+                crop.SetCompact(compact);
                 copy.SetCompact(compact);
                 quickSave.SetCompact(compact);
             };
             layout.Controls.Add(toolbar, 0, 0);
 
             preview = new PreviewSurface { Dock = DockStyle.Fill, Margin = Padding.Empty };
-            penPalette = new FlowLayoutPanel
+            shelfRow = new TableLayoutPanel
             {
-                Dock = DockStyle.Fill, AutoSize = true, WrapContents = false, Margin = Padding.Empty,
-                Padding = new Padding(22, 0, 22, 10), Visible = false
+                Dock = DockStyle.Fill, Margin = Padding.Empty, AutoSize = true, ColumnCount = 1, RowCount = 1,
+                BackColor = Palette.Canvas, Visible = false
             };
-            penColorLabel = new Label
+            shelfRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            penPalette = new ToolShelf { AccessibleName = "Цвет и толщина пера" };
+            AddPenSwatch("Красный", Color.FromArgb(238, 58, 83));
+            AddPenSwatch("Синий", Color.FromArgb(52, 126, 249));
+            AddPenSwatch("Жёлтый", Color.FromArgb(255, 190, 25));
+            AddPenSwatch("Чёрный", Color.Black);
+            AddPenSwatch("Белый", Color.White);
+            var divider = new Panel { BackColor = Palette.Line, Size = new Size(1, 20), Margin = new Padding(5, 6, 5, 0) };
+            penPalette.Controls.Add(divider);
+            var thickness = new FlowLayoutPanel
             {
-                Text = "Цвет пера", ForeColor = Palette.Muted, AutoSize = true, Margin = new Padding(0, 6, 6, 0)
+                AutoSize = true, WrapContents = false, Margin = Padding.Empty, AccessibleName = "Толщина пера"
             };
-            penPalette.Controls.Add(penColorLabel);
-            AddPenSwatch("Красный", Color.Crimson);
-            AddPenSwatch("Синий", Color.RoyalBlue);
-            AddPenSwatch("Жёлтый", Color.Gold);
-            layout.Controls.Add(penPalette, 0, 1);
+            foreach (int width in new[] { 2, 4, 9, 20 })
+            {
+                int value = width;
+                var choice = new PenSwatch(Color.Empty, width == 20 ? 16 : width + 1)
+                {
+                    AccessibleName = "Толщина пера " + width, Checked = width == preview.PenWidth
+                };
+                choice.CheckedChanged += delegate { if (choice.Checked) preview.PenWidth = value; };
+                tooltips.SetToolTip(choice, "Толщина пера · " + width);
+                thickness.Controls.Add(choice);
+            }
+            penPalette.Controls.Add(thickness);
+            var cropTools = new ToolShelf { Visible = false };
+            var accept = new ToolbarButton("Готово", ToolbarGlyph.Check, true) { Margin = new Padding(0, 0, 4, 0) };
+            var cancel = new ToolbarButton("Отмена", ToolbarGlyph.Cancel, false) { Margin = Padding.Empty };
+            accept.Click += delegate { preview.EndCrop(true); };
+            cancel.Click += delegate { preview.EndCrop(false); };
+            tooltips.SetToolTip(accept, "Применить обрезку (Enter)");
+            tooltips.SetToolTip(cancel, "Отменить обрезку (Esc)");
+            cropTools.Controls.AddRange(new Control[] { accept, cancel });
+            var shelves = new FlowLayoutPanel { Anchor = AnchorStyles.None, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                WrapContents = false, Margin = Padding.Empty };
+            shelves.Controls.AddRange(new Control[] { penPalette, cropTools });
+            shelfRow.Controls.Add(shelves, 0, 0);
+            layout.Controls.Add(shelfRow, 0, 1);
+            BackColorChanged += delegate
+            {
+                divider.BackColor = separator.BackColor = Palette.Line;
+                shelfRow.BackColor = Palette.Canvas;
+            };
             welcome = new Label
             {
                 Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Palette.Ink,
@@ -208,14 +256,41 @@ namespace NormalScissors
             };
             preview.Controls.Add(welcome);
             layout.Controls.Add(preview, 0, 2);
-            preview.InkChanged += delegate { undo.Visible = preview.HasInk; };
+            preview.EditsChanged += delegate
+            {
+                crop.Active = preview.Cropping;
+                crop.AccessibleDescription = preview.Cropping ? "Применить обрезку" : "Выбрать часть снимка";
+                crop.Invalidate();
+                pen.Enabled = snapshot != null && !preview.Cropping;
+                undo.Visible = preview.HasEdits && !preview.Cropping;
+                cropTools.Visible = preview.Cropping;
+                penPalette.Visible = !preview.Cropping;
+                shelfRow.Visible = pen.Active || preview.Cropping;
+                RefreshStatus();
+            };
+            preview.Resize += delegate { RefreshScale(); };
+            ClientSizeChanged += delegate { if (preview.Cropping) RefreshStatus(); };
+            feedback.Tick += delegate { RefreshStatus(); };
 
             status = new Label
             {
                 Dock = DockStyle.Fill, AutoSize = true, Margin = Padding.Empty,
-                ForeColor = Palette.Muted, Padding = new Padding(22, 11, 22, 11), AccessibleName = "Статус снимка"
+                ForeColor = Palette.Muted, Padding = new Padding(16, 8, 0, 9), AccessibleName = "Статус снимка"
             };
-            layout.Controls.Add(status, 0, 3);
+            var footer = new TableLayoutPanel
+            {
+                ColumnCount = 2, RowCount = 1, Dock = DockStyle.Fill, Margin = Padding.Empty, AutoSize = true
+            };
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            scale = new Label
+            {
+                AutoSize = true, Anchor = AnchorStyles.Right, ForeColor = Palette.Muted,
+                Margin = new Padding(8, 0, 16, 0), AccessibleName = "Масштаб предпросмотра"
+            };
+            footer.Controls.Add(status, 0, 0);
+            footer.Controls.Add(scale, 1, 0);
+            layout.Controls.Add(footer, 0, 3);
             SetButtons(false);
 
             startTimer.Tick += delegate { StartCaptureSession(); };
@@ -231,11 +306,18 @@ namespace NormalScissors
         {
             switch (keys)
             {
+                case Keys.Control | Keys.Shift | Keys.X: ToggleCrop(); return true;
+                case Keys.Enter:
+                case Keys.Escape:
+                    if (!preview.Cropping) return base.ProcessCmdKey(ref message, keys);
+                    if (keys == Keys.Enter && ActiveControl is Button) return base.ProcessCmdKey(ref message, keys);
+                    preview.EndCrop(keys == Keys.Enter);
+                    return true;
                 case Keys.Control | Keys.N: BeginCapture(); return true;
                 case Keys.Control | Keys.C: if (snapshot != null) Copy(); return true;
                 case Keys.Control | Keys.S: if (snapshot != null) SaveToDownloads(); return true;
                 case Keys.Control | Keys.Shift | Keys.S: if (snapshot != null) SaveAs(); return true;
-                case Keys.Control | Keys.Z: preview.UndoInk(); return true;
+                case Keys.Control | Keys.Z: preview.Undo(); return true;
                 default: return base.ProcessCmdKey(ref message, keys);
             }
         }
@@ -258,7 +340,7 @@ namespace NormalScissors
         private void SetButtons(bool enabled)
         {
             copy.Enabled = enabled;
-            pen.Enabled = enabled;
+            crop.Enabled = pen.Enabled = enabled;
             quickSave.Enabled = enabled;
             saveOptions.Enabled = enabled;
         }
@@ -286,13 +368,14 @@ namespace NormalScissors
             pen.AccessibleDescription = enabled ? "Режим рисования включён" : "Рисовать от руки на снимке";
             pen.Invalidate();
             preview.SetPenEnabled(enabled);
-            penPalette.Visible = enabled;
+            shelfRow.Visible = enabled;
             if (enabled) preview.Focus();
         }
 
         private void AddPenSwatch(string label, Color color)
         {
-            var swatch = new PenSwatch(color) { Checked = color == preview.PenColor, AccessibleName = label };
+            if (penPalette.Controls.Count == 0) preview.PenColor = color;
+            var swatch = new PenSwatch(color, 0) { Checked = color == preview.PenColor, AccessibleName = label };
             swatch.CheckedChanged += delegate
             {
                 if (swatch.Checked) preview.PenColor = color;
@@ -323,7 +406,7 @@ namespace NormalScissors
             BackColor = Palette.Chrome;
             preview.BackColor = Palette.Canvas;
             welcome.ForeColor = saveMenu.ForeColor = Palette.Ink;
-            status.ForeColor = penColorLabel.ForeColor = Palette.Muted;
+            status.ForeColor = scale.ForeColor = Palette.Muted;
             if (trayMenu != null) trayMenu.ForeColor = Palette.Ink;
             Palette.RefreshToolbarButtons(this);
             settingsPopup.ApplyTheme();
@@ -338,10 +421,49 @@ namespace NormalScissors
             catch (Exception exception) { status.Text = "Не удалось запомнить настройку. " + exception.Message; }
         }
 
-        private void ExportCompleted(string message)
+        private void ToggleCrop()
+        {
+            if (snapshot == null) return;
+            if (preview.Cropping) preview.EndCrop(true);
+            else
+            {
+                SetPenEnabled(false);
+                preview.StartCrop();
+            }
+            preview.Focus();
+        }
+
+        private void RefreshScale()
+        {
+            if (scale != null && snapshot != null) scale.Text = preview.ScalePercent + " %";
+        }
+
+        private void RefreshStatus()
+        {
+            feedback.Stop();
+            copy.Confirmed = quickSave.Confirmed = false;
+            copy.Invalidate();
+            quickSave.Invalidate();
+            if (snapshot == null || status == null) return;
+            Size size = preview.OutputSize;
+            status.Text = String.Format("{0} × {1} пикс.   ·   {2}", size.Width, size.Height,
+                preview.Cropping ? "Обрезка" : "PNG");
+            if (preview.Cropping && ClientSize.Width >= 740) status.Text += "   ·   Потяните за край или выделите область";
+            else if (captureNote != null) status.Text += "   ·   " + captureNote;
+            RefreshScale();
+        }
+
+        private void ExportCompleted(string message, ToolbarButton action)
         {
             if (closeAfterExport) Close();
-            else status.Text = message;
+            else
+            {
+                RefreshStatus();
+                action.Confirmed = true;
+                action.Invalidate();
+                status.Text = message;
+                feedback.Start();
+            }
         }
 
         public void BeginCapture()
@@ -380,13 +502,14 @@ namespace NormalScissors
 
             Bitmap previous = snapshot;
             snapshot = image;
+            captureNote = note;
+            preview.EndCrop(false);
             SetPenEnabled(false);
             preview.ShowImage(snapshot);
             if (previous != null) previous.Dispose();
             welcome.Visible = false;
             SetButtons(true);
-            status.Text = String.Format("{0} × {1} пикс.   ·   PNG", image.Width, image.Height);
-            if (note != null) status.Text += "   ·   " + note;
+            RefreshStatus();
             ShowMain();
             preview.Focus();
         }
@@ -394,9 +517,11 @@ namespace NormalScissors
         private void Copy()
         {
             if (snapshot == null) return;
+            preview.EndCrop(true);
+            RefreshStatus();
             try
             {
-                using (var annotated = preview.HasInk ? preview.RenderWithInk() : null)
+                using (var annotated = preview.HasEdits ? preview.RenderOutput() : null)
                 using (var png = new MemoryStream())
                 {
                     Bitmap output = annotated ?? snapshot;
@@ -413,7 +538,7 @@ namespace NormalScissors
                 status.Text = "Не удалось скопировать. " + exception.Message;
                 return;
             }
-            ExportCompleted("Скопировано в буфер обмена");
+            ExportCompleted("Скопировано в буфер обмена", copy);
         }
 
         private static string SuggestedName()
@@ -457,11 +582,13 @@ namespace NormalScissors
 
         private void SaveImage(string path, bool overwrite)
         {
+            preview.EndCrop(true);
+            RefreshStatus();
             string temporary = Path.Combine(Path.GetDirectoryName(path), Path.GetRandomFileName());
             bool created = false;
             try
             {
-                using (var annotated = preview.HasInk ? preview.RenderWithInk() : null)
+                using (var annotated = preview.HasEdits ? preview.RenderOutput() : null)
                 using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
                     created = true;
@@ -475,7 +602,7 @@ namespace NormalScissors
             {
                 if (created) File.Delete(temporary);
             }
-            ExportCompleted("Сохранено в " + path);
+            ExportCompleted("Сохранено в " + path, quickSave);
         }
 
         protected override void Dispose(bool disposing)
@@ -483,6 +610,7 @@ namespace NormalScissors
             if (disposing)
             {
                 if (capture != null) capture.Dispose();
+                feedback.Dispose();
                 startTimer.Dispose();
                 if (tray != null) tray.Dispose();
                 if (trayMenu != null) trayMenu.Dispose();
